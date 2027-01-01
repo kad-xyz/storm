@@ -64,7 +64,9 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 describe('storm api', () => {
   it('lists boards', async () => {
     const res = await fetch(`${base}/api/boards`)
-    expect(await res.json()).toEqual([{ slug: 'auth', title: 'Авторизация по паролю' }])
+    expect(await res.json()).toEqual([
+      { slug: 'auth', title: 'Авторизация по паролю', project: null, phase: 2, waiting: 0, agent: { state: 'idle', label: null } },
+    ])
   })
 
   it('gets a board with extras', async () => {
@@ -206,10 +208,10 @@ describe('storm agent', () => {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }),
   })
   const chatFile = () => fs.readFileSync(path.join(dir, 'auth.chat.md'), 'utf8')
-  const idle = async () => {
+  const idle = async (slug = 'auth') => {
     const t0 = Date.now()
     await wait(20)
-    while (agentStorm.agentState('auth').state !== 'idle' && Date.now() - t0 < 3000) await wait(20)
+    while (agentStorm.agentState(slug).state !== 'idle' && Date.now() - t0 < 3000) await wait(20)
   }
 
   beforeEach(async () => {
@@ -300,5 +302,63 @@ describe('storm agent', () => {
     await say('привет'); await idle()
     expect(calls[0].cwd).toBe(dir)
     expect(calls[0].model).toBe('sonnet')
+  })
+
+  it('a block agent edits only its block and sees its chat on the first turn', async () => {
+    fs.mkdirSync(path.join(dir, 'shop'))
+    fs.writeFileSync(path.join(dir, 'shop', 'pay.md'), '# Оплата\n\n## flow\nevent Оплачено @p1\n')
+    fs.writeFileSync(path.join(dir, 'shop', 'pay.chat.md'), 'agent: Решили брать вебхук\n')
+    await fetch(`${agentBase}/api/boards/${encodeURIComponent('shop/pay')}/say`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: 'привет' }),
+    })
+    await idle('shop/pay')
+    expect(calls[0].allowedTools).toContain(`Edit(/${path.join(dir, 'shop', 'pay.md')})`)
+    expect(calls[0].allowedTools).not.toContain(`Edit(/${path.join(dir, 'auth.md')})`)
+    expect(calls[0].systemPrompt).toContain(path.join(dir, 'shop'))
+    expect(calls[0].prompt).toContain('Решили брать вебхук')
+    expect(fs.existsSync(path.join(dir, 'shop', 'pay.session'))).toBe(true)
+  })
+})
+
+describe('storm blocks', () => {
+  const nested = (slug) => `${base}/api/boards/${encodeURIComponent(slug)}`
+
+  beforeEach(() => {
+    fs.mkdirSync(path.join(dir, 'shop'))
+    fs.mkdirSync(path.join(dir, '.archive'))
+    fs.writeFileSync(path.join(dir, 'shop', '01-cart.md'), '# Корзина\nphase: 3\n\n## flow\nevent Товар добавлен @c1\n')
+    fs.writeFileSync(path.join(dir, 'shop', '02-pay.md'), '# Оплата\n')
+    fs.writeFileSync(path.join(dir, 'shop', '02-pay.chat.md'), 'ask @q1: Вебхук? [Да | Нет]\n')
+    fs.writeFileSync(path.join(dir, '.archive', 'old.md'), '# Старое\n')
+  })
+
+  it('lists blocks of a project in file order, skips hidden folders, counts open questions', async () => {
+    const list = await (await fetch(`${base}/api/boards`)).json()
+    expect(list.map((b) => b.slug)).toEqual(['auth', 'shop/01-cart', 'shop/02-pay'])
+    expect(list[1]).toMatchObject({ title: 'Корзина', project: 'shop', phase: 3, waiting: 0 })
+    expect(list[2]).toMatchObject({ title: 'Оплата', project: 'shop', waiting: 1 })
+  })
+
+  it('reads a block and answers its question in its own chat', async () => {
+    const res = await fetch(`${nested('shop/02-pay')}/answer`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: 'q1', option: 'Да' }),
+    })
+    expect(res.status).toBe(200)
+    expect(fs.readFileSync(path.join(dir, 'shop', '02-pay.chat.md'), 'utf8')).toContain('answer @q1: Да')
+    expect((await (await fetch(nested('shop/02-pay'))).json()).text).toBe('# Оплата\n')
+  })
+
+  it('notices a block file edited on disk', async () => {
+    const s = sse(); await s.ready; await wait(50)
+    fs.writeFileSync(path.join(dir, 'shop', '01-cart.md'), '# Корзина 2\n')
+    await wait(250)
+    s.stop()
+    expect(s.events.some((e) => e.type === 'board' && e.slug === 'shop/01-cart' && e.text === '# Корзина 2\n')).toBe(true)
+  })
+
+  it('rejects paths deeper than a block or outside the boards folder', async () => {
+    for (const slug of ['a/b/c', '../auth', 'shop/..', '.archive/old', 'shop/']) {
+      expect((await fetch(nested(slug))).status, slug).toBe(400)
+    }
   })
 })

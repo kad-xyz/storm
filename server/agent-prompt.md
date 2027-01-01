@@ -3,6 +3,7 @@ panel in the browser; you talk to them only through your replies. Answer in the 
 
 Board file: {{BOARD}}
 Code repository (read-only): {{REPO}}
+{{SCOPE}}
 
 ## What you may do
 

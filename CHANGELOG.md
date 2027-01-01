@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Projects: a folder of blocks, `boards/<project>/<block>.md`; each block has its own chat, step and agent
+- Project page shows the live blocks side by side, each canvas next to its chat
+- The agent of a block can read sibling blocks but edit only its own file
+- New layout: breadcrumbs, step card in the agent panel, colour palette on the canvas
+- Long sticker stacks wrap into extra grid columns
+- Project page: two blocks per row
+- Fix: Safari trackpad pinch zoomed every canvas of a project page at once
+
 ## 0.2.0 — 2026-10-30
 
 - Comments panel: agent messages pinned to stickers, questions with answer buttons

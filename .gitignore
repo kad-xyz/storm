@@ -3,3 +3,5 @@ dist
 .DS_Store
 boards/*.layout.json
 boards/*.session
+boards/*/
+boards/.archive/

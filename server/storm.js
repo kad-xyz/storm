@@ -2,13 +2,18 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { parse, applyOps } from '../src/core/format.js'
-import { answerLine, parseChat } from '../src/core/chat.js'
+import { answerLine, parseChat, pendingQuestions } from '../src/core/chat.js'
 import { createAgents } from './agent.js'
 import { runClaude } from './claude.js'
 
-const SLUG_RE = /^[\p{L}\p{N}_-][\p{L}\p{N}_.-]*$/u
+const SEGMENT_RE = /^[\p{L}\p{N}_-][\p{L}\p{N}_.-]*$/u
 const CHAT = '.chat.md'
 const isBoardFile = (n) => n.endsWith('.md') && !n.endsWith(CHAT)
+// `board` or `project/block`: a project is a folder of blocks, each a board of its own.
+const validSlug = (slug) => {
+  const parts = slug.split('/')
+  return parts.length <= 2 && parts.every((p) => SEGMENT_RE.test(p) && !p.includes('..') && !p.endsWith('.chat'))
+}
 
 export function createStorm({ boardsDir, runAgent = runClaude }) {
   fs.mkdirSync(boardsDir, { recursive: true })
@@ -18,19 +23,28 @@ export function createStorm({ boardsDir, runAgent = runClaude }) {
   const timers = new Map()
 
   const file = (slug, ext = '.md') => path.join(boardsDir, slug + ext)
-  for (const n of fs.readdirSync(boardsDir)) {
-    if (isBoardFile(n)) known.set(n.slice(0, -3), fs.readFileSync(path.join(boardsDir, n), 'utf8'))
-    else if (n.endsWith(CHAT)) knownChat.set(n.slice(0, -CHAT.length), fs.readFileSync(path.join(boardsDir, n), 'utf8'))
+  const readChat = (slug) => {
+    try { return fs.readFileSync(file(slug, CHAT), 'utf8') } catch { return '' }
+  }
+  const boardSlugs = () => fs.readdirSync(boardsDir, { withFileTypes: true }).flatMap((e) => {
+    if (e.isFile() && isBoardFile(e.name)) return [e.name.slice(0, -3)]
+    if (!e.isDirectory() || e.name.startsWith('.')) return []
+    return fs.readdirSync(path.join(boardsDir, e.name)).filter(isBoardFile).map((n) => `${e.name}/${n.slice(0, -3)}`)
+  }).sort()
+  for (const slug of boardSlugs()) {
+    known.set(slug, fs.readFileSync(file(slug), 'utf8'))
+    knownChat.set(slug, readChat(slug))
   }
   const broadcast = (payload, type = 'board') => {
     const msg = `event: ${type}\ndata: ${JSON.stringify(payload)}\n\n`
     clients.forEach((res) => res.write(msg))
   }
 
-  const watcher = fs.watch(boardsDir, (_, name) => {
+  const watcher = fs.watch(boardsDir, { recursive: true }, (_, name) => {
     if (!name || !name.endsWith('.md')) return
     const isChat = name.endsWith(CHAT)
     const slug = name.slice(0, isChat ? -CHAT.length : -3)
+    if (!validSlug(slug)) return
     const timerKey = name
     clearTimeout(timers.get(timerKey))
     timers.set(timerKey, setTimeout(() => {
@@ -66,9 +80,6 @@ export function createStorm({ boardsDir, runAgent = runClaude }) {
     req.on('end', () => { try { resolve(JSON.parse(data || '{}')) } catch (e) { reject(e) } })
     req.on('error', reject)
   })
-  const readChat = (slug) => {
-    try { return fs.readFileSync(file(slug, CHAT), 'utf8') } catch { return '' }
-  }
   const appendChat = (slug, lines) => {
     if (!lines.length) return readChat(slug)
     const chat = readChat(slug)
@@ -104,16 +115,21 @@ export function createStorm({ boardsDir, runAgent = runClaude }) {
         return
       }
       if (url.pathname === '/api/boards' && req.method === 'GET') {
-        const list = fs.readdirSync(boardsDir).filter(isBoardFile).sort().map((n) => {
-          const slug = n.slice(0, -3)
-          return { slug, title: parse(fs.readFileSync(file(slug), 'utf8')).title || slug }
+        const list = boardSlugs().map((slug) => {
+          const { title, phase } = parse(fs.readFileSync(file(slug), 'utf8'))
+          return {
+            slug, title: title || slug, phase,
+            project: slug.includes('/') ? slug.split('/')[0] : null,
+            waiting: pendingQuestions(readChat(slug)),
+            agent: agents.state(slug),
+          }
         })
         return json(res, 200, list)
       }
       const m = /^\/api\/boards\/([^/]+)(?:\/(ops|extras|answer|say))?$/.exec(url.pathname)
       if (!m) return json(res, 404, { error: 'not found' })
       const slug = decodeURIComponent(m[1])
-      if (!SLUG_RE.test(slug) || slug.includes('..') || slug.endsWith('.chat')) return json(res, 400, { error: 'bad slug' })
+      if (!validSlug(slug)) return json(res, 400, { error: 'bad slug' })
       if (!fs.existsSync(file(slug))) return json(res, 404, { error: 'board not found' })
 
       if (!m[2] && req.method === 'GET') {

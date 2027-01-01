@@ -16,10 +16,22 @@ export const answer = (slug, id, option) => send('POST', `/api/boards/${encodeUR
 
 export const say = (slug, text) => send('POST', `/api/boards/${encodeURIComponent(slug)}/say`, { text })
 
-export function subscribe(onBoard, onChat, onAgent) {
-  const es = new EventSource('/api/events')
-  es.addEventListener('board', (e) => onBoard(JSON.parse(e.data)))
-  es.addEventListener('chat', (e) => onChat(JSON.parse(e.data)))
-  es.addEventListener('agent', (e) => onAgent(JSON.parse(e.data)))
-  return () => es.close()
+// One EventSource for the page: every block listens to it, a browser allows only six connections per host.
+let source = null
+const listeners = new Set()
+
+export function subscribe(handlers) {
+  listeners.add(handlers)
+  if (!source) {
+    source = new EventSource('/api/events')
+    for (const type of ['board', 'chat', 'agent']) {
+      source.addEventListener(type, (e) => listeners.forEach((l) => l[type]?.(JSON.parse(e.data))))
+    }
+    source.onopen = () => listeners.forEach((l) => l.link?.(true))
+    source.onerror = () => listeners.forEach((l) => l.link?.(false))
+  }
+  return () => {
+    listeners.delete(handlers)
+    if (!listeners.size) { source.close(); source = null }
+  }
 }

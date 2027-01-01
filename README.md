@@ -22,6 +22,11 @@ npm start          # http://localhost:5180
 ```
 
 Boards live in `boards/<slug>.md`; open `http://localhost:5180/#/<slug>`.
+
+A project is a folder of blocks: `boards/<project>/<block>.md`, each a full board with its own chat, step and
+agent. `#/<project>` shows the blocks side by side; `#/<project>/<block>` opens one on the whole page. Blocks are
+sorted by file name, so a numeric prefix sets their order. The agent of a block reads its siblings but edits only
+its own file. Project folders and `boards/.archive/` stay out of git.
 A sample board is included: `boards/auth.md`.
 
 ## Board format

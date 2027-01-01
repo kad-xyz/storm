@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { parseChat, answerLine } from '../src/core/chat.js'
+import { parseChat, answerLine, pendingQuestions } from '../src/core/chat.js'
 
 const CHAT = `agent: «Оплата» — не событие. В коде два пути: вебхук и поллинг →a1
 ask @q1: Лента собрана, завершаем шаг? [Да, к ключевым событиям | Ещё 5 минут | Нет]
@@ -64,5 +64,12 @@ describe('replyToLines', () => {
 
   it('empty reply', () => {
     expect(replyToLines('  \n')).toEqual([])
+  })
+})
+
+describe('pendingQuestions', () => {
+  it('counts only unanswered questions', () => {
+    expect(pendingQuestions(CHAT)).toBe(0)
+    expect(pendingQuestions('ask @q2: Да? [Да | Нет]\n')).toBe(1)
   })
 })

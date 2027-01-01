@@ -22,6 +22,10 @@ export function allowedTools(boardPath) {
   ]
 }
 
+const scope = (boardPath, slug) => (slug.includes('/')
+  ? `This board is one block of a project. Sibling blocks are in ${path.dirname(boardPath)}, each with its own agent: read them when you need context, never change them.`
+  : '')
+
 export function createAgents({ boardsDir, runAgent, appendChat, readChat, onState }) {
   const queues = new Map() // slug -> pending messages
   const states = new Map() // slug -> { state, label }
@@ -45,7 +49,9 @@ export function createAgents({ boardsDir, runAgent, appendChat, readChat, onStat
     const resume = Boolean(sessionId)
     sessionId ??= randomUUID()
     const asked = parseChat(readChat(slug)).filter((m) => m.kind === 'ask').map((m) => m.id)
+    const history = resume ? '' : readChat(slug).trim()
     const prompt = [
+      history ? `История чата этой доски:\n${history}\n` : '',
       'Сообщения из панели доски:',
       ...batch.map((m) => `- ${m}`),
       asked.length ? `\n(уже занятые id вопросов: ${asked.join(', ')})` : '',
@@ -53,7 +59,9 @@ export function createAgents({ boardsDir, runAgent, appendChat, readChat, onStat
     try {
       const reply = await runAgent({
         prompt,
-        systemPrompt: PROMPT.replace('{{BOARD}}', boardPath).replace('{{REPO}}', repo ?? 'не указан (строка `repo:` в шапке доски)'),
+        systemPrompt: PROMPT.replace('{{BOARD}}', boardPath)
+          .replace('{{REPO}}', repo ?? 'не указан (строка `repo:` в шапке доски)')
+          .replace('{{SCOPE}}', scope(boardPath, slug)),
         sessionId, resume,
         cwd: repo ?? boardsDir,
         addDirs: repo ? [boardsDir] : [],

@@ -32,6 +32,10 @@ export function parseChat(text) {
   return msgs
 }
 
+export function pendingQuestions(text) {
+  return parseChat(text).filter((m) => m.kind === 'ask' && m.answer === null).length
+}
+
 // The line to append when `option` is chosen for question `id`, or null if there is no such choice.
 export function answerLine(text, id, option) {
   const ask = parseChat(text).find((m) => m.kind === 'ask' && m.id === id)

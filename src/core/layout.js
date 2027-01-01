@@ -6,6 +6,8 @@ export const STICKER_W = 180
 export const STICKER_H = 90
 export const ROW_GAP = 16
 export const LANE_GAP = 80
+// A stack taller than this wraps into extra grid columns.
+export const WRAP = 4
 
 // Lanes inside a column, top to bottom.
 export const LANES = ['actor', 'ui', 'command', 'system', 'event', 'aggregate', 'policy', 'hot']
@@ -22,13 +24,17 @@ function geometry(board) {
     let offset = 0
     if (flow.from && startCol.has(flow.from)) offset = startCol.get(flow.from) + 1
     const laneRows = Object.fromEntries(LANES.map((l) => [l, 0]))
+    const colX = [] // grid column where each timeline column starts
+    let unit = offset
     cols.forEach((c) => {
       const count = {}
       c.items.forEach((i) => {
         if (attachedKeys.has(key(i))) return
         count[i.type] = (count[i.type] ?? 0) + 1
       })
-      LANES.forEach((l) => (laneRows[l] = Math.max(laneRows[l], count[l] ?? 0)))
+      LANES.forEach((l) => (laneRows[l] = Math.max(laneRows[l], Math.min(WRAP, count[l] ?? 0))))
+      colX.push(unit)
+      unit += Math.max(1, ...Object.values(count).map((n) => Math.ceil(n / WRAP)))
     })
     laneRows.event = Math.max(1, laneRows.event)
     // Room for questions stacked under events.
@@ -40,8 +46,8 @@ function geometry(board) {
       y += laneRows[l] * ROW
       if (l === 'event') y += under * ROW
     })
-    cols.forEach((c, ci) => c.items.forEach((i) => startCol.set(key(i), offset + ci)))
-    flows.push({ flow, cols, offset, laneY, top, bottom: y })
+    cols.forEach((c, ci) => c.items.forEach((i) => startCol.set(key(i), colX[ci])))
+    flows.push({ flow, cols, colX, end: unit, laneY, top, bottom: y })
     top = y + LANE_GAP
   })
   return flows
@@ -61,7 +67,7 @@ export function layout(board) {
   const geo = geometry(board)
   const attachedKeys = attached(board)
   const placed = []
-  geo.forEach(({ cols, offset, laneY }, f) => {
+  geo.forEach(({ cols, colX, laneY }, f) => {
     cols.forEach((c, ci) => {
       const seen = {}
       c.items.forEach((i) => {
@@ -70,7 +76,7 @@ export function layout(board) {
         seen[i.type] = n + 1
         placed.push({
           key: key(i), type: i.type, text: i.text,
-          x: (offset + ci) * COL_W, y: laneY[i.type] + n * ROW,
+          x: (colX[ci] + Math.floor(n / WRAP)) * COL_W, y: laneY[i.type] + (n % WRAP) * ROW,
           w: STICKER_W, h: STICKER_H, flow: f, column: ci, attached: false,
         })
       })
@@ -97,10 +103,10 @@ export function dropTarget(board, type, x, y) {
   if (!geo.length) return { flow: 0, column: 0 }
   let f = geo.findIndex((g) => y < g.bottom + LANE_GAP / 2)
   if (f < 0) f = geo.length - 1
-  const { cols, offset } = geo[f]
+  const { cols, colX, end } = geo[f]
   if (!cols.length) return { flow: f, column: 0 }
-  const col = Math.round(x / COL_W) - offset
+  const unit = Math.round(x / COL_W)
   // An event dropped right of the last column extends the timeline.
-  const last = type === 'event' ? cols.length : cols.length - 1
-  return { flow: f, column: Math.min(Math.max(0, col), last) }
+  if (unit >= end) return { flow: f, column: type === 'event' ? cols.length : cols.length - 1 }
+  return { flow: f, column: Math.max(0, colX.findLastIndex((u) => u <= unit)) }
 }
